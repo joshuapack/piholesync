@@ -39,6 +39,24 @@ cause a resync. Everything is pushed once at startup and again every
 `full_sync_interval` (default 24h) to undo any edits made directly on a
 secondary. A failed secondary is retried on the next interval.
 
+## Install
+
+Download the archive for your OS/CPU from the
+[Releases](https://github.com/joshuapack/piholesync/releases) page and
+extract it. For a Raspberry Pi use `linux_arm64` on a 64-bit OS,
+`linux_armv7` on 32-bit Pi OS, or `linux_armv6` for a Pi Zero/1. Or build
+from source with Go 1.24+: `go build -o piholesync .`
+
+Releases are built by GitHub Actions whenever a `v*` tag is pushed:
+
+```bash
+git tag v0.1.0
+```
+
+```bash
+git push origin v0.1.0
+```
+
 ## Setup
 
 1. Copy the example config and edit the URLs:
@@ -52,10 +70,6 @@ secondary. A failed secondary is retried on the next interval.
    **app password** (Settings → Web interface / API → Configure app password).
 
 2. Try it without changing anything:
-
-   ```bash
-   go build -o piholesync .
-   ```
 
    ```bash
    PRIMARY_PASSWORD=... SECONDARY_PASSWORD=... ./piholesync -config config.yaml -once -dry-run
