@@ -90,23 +90,45 @@ git push origin v0.1.0
 
 ### Docker Compose
 
-Add it next to the primary Pi-hole (or anywhere that can reach both):
+A multi-arch image (amd64, arm64, armv7, armv6) is published to
+`ghcr.io/joshuapack/piholesync`: `:latest` is the newest release and `:edge`
+is the current `main` branch. The repository includes a ready-to-use
+[`docker-compose.yml`](docker-compose.yml):
 
-```yaml
-services:
-  piholesync:
-    build: https://github.com/joshuapack/piholesync.git
-    container_name: piholesync
-    restart: unless-stopped
-    volumes:
-      - ./piholesync/config.yaml:/config/config.yaml:ro
-    environment:
-      PRIMARY_PASSWORD: ${PRIMARY_PASSWORD}
-      SECONDARY_PASSWORD: ${SECONDARY_PASSWORD}
+```bash
+mkdir piholesync && cd piholesync
 ```
 
-If piholesync runs in the same compose project as the primary Pi-hole you can
-use the service name, e.g. `url: http://pihole`.
+```bash
+curl -fsSLO https://raw.githubusercontent.com/joshuapack/piholesync/main/docker-compose.yml
+```
+
+```bash
+curl -fsSL -o config.yaml https://raw.githubusercontent.com/joshuapack/piholesync/main/config.example.yaml
+```
+
+```bash
+curl -fsSL -o .env https://raw.githubusercontent.com/joshuapack/piholesync/main/.env.example
+```
+
+Set the Pi-hole URLs in `config.yaml` and the passwords in `.env`, then:
+
+```bash
+docker compose up -d
+```
+
+```bash
+docker compose logs -f
+```
+
+To see what it would change first, set `command: ["-dry-run"]` in the
+compose file, check the logs, then remove it and run `docker compose up -d`
+again.
+
+Run it on any machine that can reach all the Pi-holes, for example next to
+the primary. If it is in the same compose project as a Pi-hole, you can use
+the service name as the URL (e.g. `url: http://pihole`). If your Pi-hole
+containers use `network_mode: host`, use the host's LAN IP.
 
 ## Docker-specific gotcha: `FTLCONF_` variables
 

@@ -2,3 +2,5 @@
 config.yaml
 .env
 /piholesync
+.github
+.env.example
