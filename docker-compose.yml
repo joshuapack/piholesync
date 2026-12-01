@@ -1,0 +1,29 @@
+# piholesync: keeps secondary Pi-holes in sync with a primary.
+#
+#   cp config.example.yaml config.yaml   # set the Pi-hole URLs
+#   cp .env.example .env                 # set the passwords
+#   docker compose up -d
+#   docker compose logs -f
+#
+# Run it on any machine that can reach all Pi-holes, e.g. next to the primary.
+services:
+  piholesync:
+    image: ghcr.io/joshuapack/piholesync:latest
+    # To build from this checkout instead of pulling, uncomment:
+    # build: .
+    container_name: piholesync
+    restart: unless-stopped
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+    environment:
+      # Referenced from config.yaml as ${PRIMARY_PASSWORD} etc.
+      PRIMARY_PASSWORD: ${PRIMARY_PASSWORD:?set PRIMARY_PASSWORD in .env}
+      SECONDARY_PASSWORD: ${SECONDARY_PASSWORD:?set SECONDARY_PASSWORD in .env}
+      TZ: ${TZ:-UTC}
+    # Add flags here, e.g. ["-dry-run"] for a first look or ["-debug"].
+    command: []
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
