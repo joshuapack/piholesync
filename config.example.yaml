@@ -1,0 +1,42 @@
+# piholesync configuration. ${VAR} is replaced from the environment
+# (write $$ for a literal $ in a value).
+
+primary:
+  url: http://192.168.1.2          # web UI address of the main Pi-hole
+  password: ${PRIMARY_PASSWORD}    # web password or an app password
+
+secondaries:
+  - url: http://192.168.1.3
+    password: ${SECONDARY_PASSWORD}
+
+# How often to check the primary for changes.
+interval: 1m
+# Re-push everything this often even without detected changes, to undo
+# edits made directly on a secondary. 0 disables.
+full_sync_interval: 24h
+# Set to true if you use https with Pi-hole's self-signed certificate.
+insecure_skip_verify: false
+
+# Groups, adlists, allow/deny domains and clients (via Teleporter).
+gravity:
+  enabled: true
+  groups: true
+  adlists: true
+  domainlist: true
+  clients: true
+  run_gravity: true   # rebuild gravity on the secondary when adlists change
+
+# Settings from pihole.toml, copied key by key via the config API.
+settings:
+  enabled: true
+  # Sections or dotted keys to copy. "dns" covers upstream DNS servers,
+  # local DNS records (dns.hosts) and CNAME records (dns.cnameRecords).
+  include:
+    - dns
+  # Keys that are never touched on secondaries. Add here anything that is
+  # host-specific or set with FTLCONF_ environment variables in your
+  # docker-compose.yml (those cannot be changed through the API).
+  exclude:
+    - dns.interface
+    - dns.listeningMode
+    - dns.reply
