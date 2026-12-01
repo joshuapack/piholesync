@@ -32,7 +32,10 @@ func (f *fakeAPI) PatchConfig(_ context.Context, p map[string]any) error {
 	f.patches = append(f.patches, p)
 	return nil
 }
-func (f *fakeAPI) ExportTeleporter(context.Context) ([]byte, error) { f.exports++; return []byte("zip"), nil }
+func (f *fakeAPI) ExportTeleporter(context.Context) ([]byte, error) {
+	f.exports++
+	return []byte("zip"), nil
+}
 func (f *fakeAPI) ImportTeleporter(context.Context, []byte, pihole.ImportOptions) error {
 	f.imports++
 	return nil
