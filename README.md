@@ -13,7 +13,7 @@ Docker or not.
 ## What gets synced
 
 | What | How |
-|---|---|
+| --- | --- |
 | Groups, adlists, allow/deny domains & regexes, clients (and their group assignments) | Teleporter export from the primary, imported on each secondary with only those tables selected |
 | Settings from `pihole.toml` (default: the `dns` section — upstream servers, **Local DNS records**, **CNAME records**, etc.) | Read with `GET /api/config`, compared key by key, and only differing keys are sent with `PATCH /api/config` |
 
@@ -81,7 +81,7 @@ git push origin v0.1.0
 ### Flags
 
 | Flag | Default | |
-|---|---|---|
+| --- | --- | --- |
 | `-config` | `$PIHOLESYNC_CONFIG` or `config.yaml` | config file path |
 | `-once` | false | sync once and exit (for cron/systemd timers) |
 | `-dry-run` | false | log what would change, change nothing |
@@ -90,6 +90,8 @@ git push origin v0.1.0
 
 ### Docker Compose
 
+This is the easiest way to get started.
+
 A multi-arch image (amd64, arm64, armv7, armv6) is published to
 `ghcr.io/joshuapack/piholesync`: `:latest` is the newest release and `:edge`
 is the current `main` branch. The repository includes a ready-to-use
@@ -97,17 +99,8 @@ is the current `main` branch. The repository includes a ready-to-use
 
 ```bash
 mkdir piholesync && cd piholesync
-```
-
-```bash
 curl -fsSLO https://raw.githubusercontent.com/joshuapack/piholesync/main/docker-compose.yml
-```
-
-```bash
 curl -fsSL -o config.yaml https://raw.githubusercontent.com/joshuapack/piholesync/main/config.example.yaml
-```
-
-```bash
 curl -fsSL -o .env https://raw.githubusercontent.com/joshuapack/piholesync/main/.env.example
 ```
 
@@ -115,9 +108,6 @@ Set the Pi-hole URLs in `config.yaml` and the passwords in `.env`, then:
 
 ```bash
 docker compose up -d
-```
-
-```bash
 docker compose logs -f
 ```
 
