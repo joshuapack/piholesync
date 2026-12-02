@@ -24,6 +24,11 @@ type Client struct {
 	// longHTTP is used for slow endpoints such as a gravity rebuild.
 	longHTTP *http.Client
 
+	// Timings for WaitReady; fields so tests can shorten them.
+	restartSettle time.Duration
+	readyTimeout  time.Duration
+	readyPoll     time.Duration
+
 	mu  sync.Mutex
 	sid string
 }
@@ -53,6 +58,10 @@ func New(baseURL, password string, opts Options) *Client {
 		password: password,
 		http:     &http.Client{Transport: tr, Timeout: opts.Timeout},
 		longHTTP: &http.Client{Transport: tr, Timeout: 15 * time.Minute},
+
+		restartSettle: 3 * time.Second,
+		readyTimeout:  2 * time.Minute,
+		readyPoll:     2 * time.Second,
 	}
 }
 
@@ -66,7 +75,12 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("pihole API returned %d: %s", e.Status, strings.TrimSpace(e.Body))
+	msg := fmt.Sprintf("pihole API returned %d: %s", e.Status, strings.TrimSpace(e.Body))
+	if e.Status == http.StatusForbidden && (strings.Contains(e.Body, "read-only") || strings.Contains(e.Body, "Unable to export")) {
+		msg += " (an app password can only do this when webserver.api.app_sudo is true on this Pi-hole; " +
+			"enable it or use the web password)"
+	}
+	return msg
 }
 
 // Login authenticates and stores a session ID. It is called automatically
@@ -313,6 +327,47 @@ func (c *Client) ImportTeleporter(ctx context.Context, archive []byte, opts Impo
 		return fmt.Errorf("POST %s/api/teleporter: %w", c.baseURL, err)
 	}
 	return nil
+}
+
+// WaitReady waits for the Pi-hole's API to answer again after an action that
+// restarts FTL (a Teleporter import, or a settings change that needs one).
+// FTL restarts only after it has sent its response, so it first waits a short
+// settle time for the restart to begin, then polls until an authenticated
+// request succeeds.
+func (c *Client) WaitReady(ctx context.Context) error {
+	if err := sleep(ctx, c.restartSettle); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(c.readyTimeout)
+	for {
+		// GET /api/auth is cheap and checks the session; do() logs in again
+		// if the session did not survive the restart.
+		_, err := c.GetJSON(ctx, "/api/auth")
+		if err == nil {
+			return nil
+		}
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Status/100 == 4 {
+			return err // FTL is up and refused us; waiting will not help
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s did not come back within %s after restart: %w", c.baseURL, c.readyTimeout, err)
+		}
+		if err := sleep(ctx, c.readyPoll); err != nil {
+			return err
+		}
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // UpdateGravity rebuilds the gravity database (downloads adlists). This can

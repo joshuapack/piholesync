@@ -33,6 +33,12 @@ from what was last pushed to a secondary, that part is synced:
 - adlists changed and `run_gravity: true` → also runs *Update Gravity* on the secondary;
 - settings changed → only the differing keys are patched.
 
+A Teleporter import **always restarts FTL** on the secondary, so it stops
+answering DNS for a few seconds. Some settings (e.g. upstream servers) do the
+same. piholesync waits for the secondary to come back before its next step.
+Because it only imports when something actually changed on the primary,
+this happens only when you make a change, plus once per `full_sync_interval`.
+
 Counters that change by themselves (adlist domain counts, last-update dates,
 client hostnames) are ignored, so a weekly gravity run on the primary does not
 cause a resync. Everything is pushed once at startup and again every
@@ -66,8 +72,19 @@ git push origin v0.1.0
    ```
 
    Passwords can be written in the file or referenced as `${VAR}` and supplied
-   as environment variables. You can use the web password or, better, an
+   as environment variables. You can use each Pi-hole's web password or an
    **app password** (Settings → Web interface / API → Configure app password).
+
+   An app password only works if **`webserver.api.app_sudo`** is enabled on
+   that Pi-hole; without it, app-password sessions are read-only and the
+   export, import and settings changes fail with `403 ... (read-only)`.
+   Enable it under Settings → All settings → Webserver and API (expert
+   mode), or in the Pi-hole's `docker-compose.yml`:
+
+   ```yaml
+   environment:
+     FTLCONF_webserver_api_app_sudo: "true"
+   ```
 
 2. Try it without changing anything:
 
