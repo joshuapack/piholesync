@@ -6,8 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func fakePihole(t *testing.T) (*httptest.Server, *atomic.Int32, *ImportOptions, *[]byte) {
@@ -105,5 +107,56 @@ func TestImportTeleporter(t *testing.T) {
 	}
 	if *gotOpts != opts {
 		t.Fatalf("opts = %+v, want %+v", *gotOpts, opts)
+	}
+}
+
+func TestWaitReadyAfterRestart(t *testing.T) {
+	var down atomic.Int32
+	down.Store(3) // the first three requests fail as if FTL were restarting
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		if down.Add(-1) >= 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path == "/api/auth" && r.Method == http.MethodPost {
+			_, _ = io.WriteString(w, `{"session":{"valid":true,"sid":"s"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"session":{"valid":true}}`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c := New(srv.URL, "pw", Options{})
+	c.restartSettle, c.readyPoll, c.readyTimeout = time.Millisecond, time.Millisecond, time.Second
+	if err := c.WaitReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if down.Load() >= 0 {
+		t.Fatal("WaitReady returned before the server came back")
+	}
+}
+
+func TestWaitReadyTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "pw", Options{})
+	c.restartSettle, c.readyPoll, c.readyTimeout = time.Millisecond, time.Millisecond, 20*time.Millisecond
+	if err := c.WaitReady(context.Background()); err == nil {
+		t.Fatal("expected timeout error")
+	}
+}
+
+func TestAppSudoHint(t *testing.T) {
+	err := &APIError{Status: 403, Body: `{"error":{"key":"forbidden","message":"Unable to change configuration (read-only)"}}`}
+	if !strings.Contains(err.Error(), "app_sudo") {
+		t.Fatalf("missing app_sudo hint: %s", err)
+	}
+	other := &APIError{Status: 403, Body: "nope"}
+	if strings.Contains(other.Error(), "app_sudo") {
+		t.Fatalf("unexpected hint: %s", other)
 	}
 }

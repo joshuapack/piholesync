@@ -48,12 +48,18 @@ type API interface {
 	ExportTeleporter(ctx context.Context) ([]byte, error)
 	ImportTeleporter(ctx context.Context, archive []byte, opts pihole.ImportOptions) error
 	UpdateGravity(ctx context.Context) error
+	// WaitReady blocks until the instance answers again after an FTL restart.
+	WaitReady(ctx context.Context) error
 }
 
 type target struct {
 	api      API
 	synced   map[string]string // component -> primary hash last applied
 	lastFull time.Time
+	// gravityPending is set when adlists were imported but the gravity
+	// rebuild has not succeeded yet. It is retried on its own, without
+	// importing again, because every import restarts FTL.
+	gravityPending bool
 }
 
 // Syncer holds the sync state between runs.
@@ -163,12 +169,17 @@ func (s *Syncer) syncTarget(ctx context.Context, t *target, snap *snapshot) erro
 		}
 	}
 	if len(gravityComps) > 0 {
-		if err := s.syncGravity(ctx, t, snap, gravityComps, log); err != nil {
-			errs = append(errs, fmt.Errorf("gravity: %w", err))
+		if err := s.importGravity(ctx, t, snap, gravityComps, log); err != nil {
+			errs = append(errs, fmt.Errorf("gravity import: %w", err))
 		} else {
 			for _, c := range gravityComps {
 				t.synced[c] = snap.hashes[c]
 			}
+		}
+	}
+	if t.gravityPending {
+		if err := s.rebuildGravity(ctx, t, log); err != nil {
+			errs = append(errs, fmt.Errorf("gravity rebuild (will retry): %w", err))
 		}
 	}
 
@@ -181,16 +192,21 @@ func (s *Syncer) syncTarget(ctx context.Context, t *target, snap *snapshot) erro
 		}
 	}
 
-	if full && len(errs) == 0 {
+	// Advance the full-sync timer even if something failed: failed parts are
+	// not recorded in t.synced, so they are retried next run anyway. Keeping
+	// the timer back would re-import (and restart FTL) on every run.
+	if full {
 		t.lastFull = s.now()
 	}
-	if len(gravityComps) == 0 && !changed(compSettings) {
+	if len(gravityComps) == 0 && !changed(compSettings) && !t.gravityPending {
 		log.Debug("already in sync")
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Syncer) syncGravity(ctx context.Context, t *target, snap *snapshot, comps []string, log *slog.Logger) error {
+// importGravity imports the primary's Teleporter archive into t. The import
+// always restarts FTL on the secondary, so it then waits for it to come back.
+func (s *Syncer) importGravity(ctx context.Context, t *target, snap *snapshot, comps []string, log *slog.Logger) error {
 	log.Info("syncing gravity", "changed", strings.Join(comps, ","))
 	if s.dryRun {
 		log.Info("dry run: would import teleporter archive")
@@ -220,22 +236,34 @@ func (s *Syncer) syncGravity(ctx context.Context, t *target, snap *snapshot, com
 	if err := t.api.ImportTeleporter(ctx, snap.archive, opts); err != nil {
 		return err
 	}
-	log.Info("gravity tables imported")
-
-	adlistsChanged := false
+	// From here on the import has been applied; don't report it as failed
+	// (that would import again next run and restart FTL again).
 	for _, c := range comps {
-		if c == compAdlists {
-			adlistsChanged = true
+		if c == compAdlists && g.RunGravity {
+			t.gravityPending = true
 		}
 	}
-	if g.RunGravity && adlistsChanged {
-		log.Info("adlists changed, rebuilding gravity on secondary (this can take a while)")
-		start := s.now()
-		if err := t.api.UpdateGravity(ctx); err != nil {
-			return err
-		}
-		log.Info("gravity rebuilt", "took", s.now().Sub(start).Round(time.Second))
+	log.Info("gravity tables imported, waiting for FTL to restart")
+	if err := t.api.WaitReady(ctx); err != nil {
+		log.Warn("secondary not ready after import; later steps may fail and will be retried", "err", err)
 	}
+	return nil
+}
+
+// rebuildGravity runs Update Gravity on t so newly imported adlists are downloaded.
+func (s *Syncer) rebuildGravity(ctx context.Context, t *target, log *slog.Logger) error {
+	if s.dryRun {
+		log.Info("dry run: would rebuild gravity")
+		t.gravityPending = false
+		return nil
+	}
+	log.Info("adlists changed, rebuilding gravity on secondary (this can take a while)")
+	start := s.now()
+	if err := t.api.UpdateGravity(ctx); err != nil {
+		return err
+	}
+	t.gravityPending = false
+	log.Info("gravity rebuilt", "took", s.now().Sub(start).Round(time.Second))
 	return nil
 }
 
@@ -259,6 +287,11 @@ func (s *Syncer) syncSettings(ctx context.Context, t *target, snap *snapshot, lo
 		return fmt.Errorf("%w (if a key is set by an FTLCONF_ environment variable on the secondary, add it to settings.exclude)", err)
 	}
 	log.Info("settings updated", "keys", len(changed))
+	// Some keys (e.g. upstream servers) make FTL restart; wait so the next
+	// run does not hit it mid-restart.
+	if err := t.api.WaitReady(ctx); err != nil {
+		log.Warn("secondary not ready after settings change", "err", err)
+	}
 	return nil
 }
 

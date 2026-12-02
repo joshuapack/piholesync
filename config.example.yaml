@@ -3,7 +3,10 @@
 
 primary:
   url: http://192.168.1.2          # web UI address of the main Pi-hole
-  password: ${PRIMARY_PASSWORD}    # web password or an app password
+  # Web password, or an app password. An app password needs
+  # webserver.api.app_sudo = true on that Pi-hole (FTLCONF_webserver_api_app_sudo
+  # in Docker), otherwise it is read-only and syncing fails with a 403.
+  password: ${PRIMARY_PASSWORD}
 
 secondaries:
   - url: http://192.168.1.3

@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"reflect"
@@ -21,6 +22,9 @@ type fakeAPI struct {
 	gravRuns int
 	patches  []map[string]any
 	exports  int
+	calls    []string // order of write/wait calls
+	// gravityFails makes the next N UpdateGravity calls fail.
+	gravityFails int
 }
 
 func (f *fakeAPI) BaseURL() string { return f.url }
@@ -30,6 +34,7 @@ func (f *fakeAPI) GetJSON(_ context.Context, path string) (map[string]any, error
 func (f *fakeAPI) GetConfig(context.Context) (map[string]any, error) { return clone(f.cfg), nil }
 func (f *fakeAPI) PatchConfig(_ context.Context, p map[string]any) error {
 	f.patches = append(f.patches, p)
+	f.calls = append(f.calls, "patch")
 	return nil
 }
 func (f *fakeAPI) ExportTeleporter(context.Context) ([]byte, error) {
@@ -38,9 +43,22 @@ func (f *fakeAPI) ExportTeleporter(context.Context) ([]byte, error) {
 }
 func (f *fakeAPI) ImportTeleporter(context.Context, []byte, pihole.ImportOptions) error {
 	f.imports++
+	f.calls = append(f.calls, "import")
 	return nil
 }
-func (f *fakeAPI) UpdateGravity(context.Context) error { f.gravRuns++; return nil }
+func (f *fakeAPI) UpdateGravity(context.Context) error {
+	f.gravRuns++
+	f.calls = append(f.calls, "gravity")
+	if f.gravityFails > 0 {
+		f.gravityFails--
+		return errors.New("connection refused")
+	}
+	return nil
+}
+func (f *fakeAPI) WaitReady(context.Context) error {
+	f.calls = append(f.calls, "wait")
+	return nil
+}
 
 func clone(m map[string]any) map[string]any {
 	b, _ := json.Marshal(m)
@@ -150,5 +168,68 @@ func TestMissingIncludePath(t *testing.T) {
 	s := New(cfg, newPrimary(), []API{&fakeAPI{url: "sec"}}, slog.New(slog.NewTextHandler(io.Discard, nil)), false)
 	if err := s.RunOnce(context.Background()); err == nil {
 		t.Fatal("expected error for unknown include path")
+	}
+}
+
+func TestImportWaitsForRestart(t *testing.T) {
+	primary := newPrimary()
+	sec := &fakeAPI{url: "sec", cfg: map[string]any{"dns": map[string]any{}}}
+	s := New(config.Default(), primary, []API{sec}, slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Import restarts FTL, so wait before rebuilding gravity; a settings
+	// patch can restart it too, so wait after that as well.
+	want := []string{"import", "wait", "gravity", "patch", "wait"}
+	if !reflect.DeepEqual(sec.calls, want) {
+		t.Fatalf("calls = %v, want %v", sec.calls, want)
+	}
+}
+
+func TestFailedRebuildDoesNotReimport(t *testing.T) {
+	cfg := config.Default()
+	cfg.Settings.Enabled = false
+	primary := newPrimary()
+	sec := &fakeAPI{url: "sec", gravityFails: 1}
+	s := New(cfg, primary, []API{sec}, slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+	ctx := context.Background()
+
+	if err := s.RunOnce(ctx); err == nil {
+		t.Fatal("first run: expected the gravity rebuild error")
+	}
+	if sec.imports != 1 || sec.gravRuns != 1 {
+		t.Fatalf("first run: imports=%d gravRuns=%d, want 1/1", sec.imports, sec.gravRuns)
+	}
+	// Second run retries only the rebuild; importing again would restart FTL again.
+	if err := s.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sec.imports != 1 || sec.gravRuns != 2 {
+		t.Fatalf("second run: imports=%d gravRuns=%d, want 1/2", sec.imports, sec.gravRuns)
+	}
+	// Third run: nothing left to do.
+	if err := s.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sec.imports != 1 || sec.gravRuns != 2 {
+		t.Fatalf("third run: imports=%d gravRuns=%d, want 1/2", sec.imports, sec.gravRuns)
+	}
+}
+
+func TestNoRebuildWhenOnlyDomainsChange(t *testing.T) {
+	cfg := config.Default()
+	cfg.Settings.Enabled = false
+	primary := newPrimary()
+	sec := &fakeAPI{url: "sec"}
+	s := New(cfg, primary, []API{sec}, slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+	ctx := context.Background()
+	_ = s.RunOnce(ctx)
+	sec.calls = nil
+	primary.gravity["/api/domains"]["domains"] = []any{map[string]any{"domain": "x.example"}}
+	if err := s.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"import", "wait"}; !reflect.DeepEqual(sec.calls, want) {
+		t.Fatalf("calls = %v, want %v", sec.calls, want)
 	}
 }
