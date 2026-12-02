@@ -53,16 +53,6 @@ extract it. For a Raspberry Pi use `linux_arm64` on a 64-bit OS,
 `linux_armv7` on 32-bit Pi OS, or `linux_armv6` for a Pi Zero/1. Or build
 from source with Go 1.24+: `go build -o piholesync .`
 
-Releases are built by GitHub Actions whenever a `v*` tag is pushed:
-
-```bash
-git tag v0.1.0
-```
-
-```bash
-git push origin v0.1.0
-```
-
 ## Setup
 
 1. Copy the example config and edit the URLs:
